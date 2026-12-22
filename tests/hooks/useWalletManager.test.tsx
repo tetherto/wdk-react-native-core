@@ -905,6 +905,95 @@ describe('useWalletManager', () => {
     });
   });
 
+  describe('refreshWalletList', () => {
+    const storedIds = (...ids: string[]) =>
+      mockWalletSetupService.hasWallet.mockImplementation(async (id) => ids.includes(id));
+
+    it('finds a wallet that is still in secure storage after the wallet list was lost', async () => {
+      storedIds('user1');
+      const { result } = renderHook(() => useWalletManager());
+      expect(result.current.status).toBe('NO_WALLET');
+
+      await act(() => result.current.refreshWalletList(['user1']));
+
+      expect(result.current.wallets).toEqual([{ identifier: 'user1', exists: true }]);
+      expect(result.current.status).toBe('LOCKED');
+
+      await act(() => result.current.unlock('user1'));
+      expect(result.current.status).toBe('UNLOCKED');
+    });
+
+    it('stays NO_WALLET when none of the ids are in secure storage', async () => {
+      storedIds();
+      const { result } = renderHook(() => useWalletManager());
+
+      await act(() => result.current.refreshWalletList(['user1', 'user2']));
+
+      expect(result.current.wallets).toEqual([]);
+      expect(result.current.status).toBe('NO_WALLET');
+    });
+
+    it('keeps listed wallets that are still stored, drops the ones that are not, and adds no duplicates', async () => {
+      storedIds('kept', 'found');
+      mockWalletStoreInstance.setState({
+        walletList: [
+          { identifier: 'kept', exists: true },
+          { identifier: 'gone', exists: true },
+        ],
+      });
+      const { result } = renderHook(() => useWalletManager());
+
+      await act(() => result.current.refreshWalletList(['kept', 'found', 'found']));
+
+      expect(result.current.wallets).toEqual([
+        { identifier: 'kept', exists: true },
+        { identifier: 'found', exists: true },
+      ]);
+    });
+
+    it('keeps a temporary wallet, which is never in secure storage', async () => {
+      storedIds('user1');
+      mockWalletStoreInstance.setState({
+        walletList: [{ identifier: 'temp', exists: true }],
+        tempWalletId: 'temp',
+      });
+      const { result } = renderHook(() => useWalletManager());
+
+      await act(() => result.current.refreshWalletList(['user1']));
+
+      expect(mockWalletSetupService.hasWallet).not.toHaveBeenCalledWith('temp');
+      expect(result.current.wallets).toEqual([
+        { identifier: 'user1', exists: true },
+        { identifier: 'temp', exists: true },
+      ]);
+    });
+
+    it('rejects and leaves the list unchanged when secure storage cannot be read', async () => {
+      const walletList = [{ identifier: 'user1', exists: true }];
+      mockWalletStoreInstance.setState({ walletList });
+      mockWalletSetupService.hasWallet.mockRejectedValue(new Error('Keychain unavailable'));
+      const { result } = renderHook(() => useWalletManager());
+
+      await act(async () => {
+        await expect(result.current.refreshWalletList(['user2'])).rejects.toThrow('Keychain unavailable');
+      });
+
+      expect(result.current.wallets).toEqual(walletList);
+      expect(mockWalletStoreInstance.getState().isOperationInProgress).toBe(false);
+    });
+
+    it('rejects while another wallet operation is in flight', async () => {
+      mockWalletStoreInstance.setState({
+        isOperationInProgress: true,
+        currentOperation: 'createWallet',
+      });
+      const { result } = renderHook(() => useWalletManager());
+
+      await expect(result.current.refreshWalletList(['user1'])).rejects.toThrow();
+      expect(mockWalletSetupService.hasWallet).not.toHaveBeenCalled();
+    });
+  });
+
   describe('Error Handling', () => {
     it('should update state to error when unlock fails', async () => {
       const walletId = 'fail-wallet';
