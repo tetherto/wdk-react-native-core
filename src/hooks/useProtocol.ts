@@ -73,6 +73,7 @@ export function useProtocol<T extends object>(params: UseProtocolParams): T {
 
           if (typeof prop === 'string') {
             return await AccountService.callProtocolMethod(
+              account.walletId,
               account.network,
               account.accountIndex,
               prop,

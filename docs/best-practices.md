@@ -228,6 +228,8 @@ const handleSend = async () => {
 };
 ```
 
+If the active wallet changes while the call is waiting, `send`, `sign` and the methods from `extension()` and `useProtocol` reject instead of running on the new wallet.
+
 ### Pattern 3: The Declarative Query Pattern
 
 For fetching data that should be cached, like balances, the library uses TanStack Query. These hooks are declarative and automatically handle waiting.
