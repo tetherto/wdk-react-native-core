@@ -19,19 +19,29 @@
  */
 
 import { AccountService } from '../../src/services/accountService'
+import { getWalletStore } from '../../src/store/walletStore'
 import { getWorkletStore } from '../../src/store/workletStore'
 
 // Mock stores
 jest.mock('../../src/store/workletStore', () => ({
   getWorkletStore: jest.fn(),
 }))
+jest.mock('../../src/store/walletStore', () => ({
+  getWalletStore: jest.fn(),
+}))
 
 describe('AccountService', () => {
   let mockWorkletStore: any
   let mockHRPC: any
+  let activeWalletId: string | null
 
   beforeEach(() => {
     jest.clearAllMocks()
+
+    activeWalletId = 'wallet-a'
+    ;(getWalletStore as jest.Mock).mockReturnValue({
+      getState: () => ({ activeWalletId }),
+    })
 
     // Setup mock HRPC
     mockHRPC = {
@@ -387,14 +397,68 @@ describe('AccountService', () => {
     })
   })
 
+  describe('callAccountMethodForWallet', () => {
+    const send = () =>
+      AccountService.callAccountMethodForWallet('wallet-a', 'ethereum', 0, 'sendTransaction', {
+        to: '0x123',
+        value: '1',
+      })
+
+    it('should call the method when the wallet is still active', async () => {
+      mockHRPC.callMethod.mockResolvedValue({
+        result: JSON.stringify({ hash: '0xabc', fee: '1' }),
+      })
+
+      await expect(send()).resolves.toEqual({ hash: '0xabc', fee: '1' })
+      expect(mockHRPC.callMethod).toHaveBeenCalledWith({
+        methodName: 'sendTransaction',
+        network: 'ethereum',
+        accountIndex: 0,
+        args: JSON.stringify([{ to: '0x123', value: '1' }]),
+      })
+    })
+
+    it.each(['wallet-b', null])('should not call the worklet when the active wallet is %s', async (id) => {
+      activeWalletId = id
+
+      await expect(send()).rejects.toThrow(
+        'sendTransaction was not run because the active wallet has changed'
+      )
+      expect(mockHRPC.callMethod).not.toHaveBeenCalled()
+    })
+
+    it('should not call the worklet when the wallet changes while waiting for it', async () => {
+      let ready!: () => void
+      const state = mockWorkletStore.getState()
+      state.isWorkletInitializedPromise = { promise: new Promise<void>((resolve) => { ready = resolve }) }
+      mockWorkletStore.getState.mockReturnValue(state)
+
+      const pending = send()
+      activeWalletId = 'wallet-b'
+      ready()
+
+      await expect(pending).rejects.toThrow('the active wallet has changed')
+      expect(mockHRPC.callMethod).not.toHaveBeenCalled()
+    })
+  })
+
   describe('callProtocolMethod', () => {
+    it('should not call the worklet when the active wallet has changed', async () => {
+      activeWalletId = 'wallet-b'
+
+      await expect(
+        AccountService.callProtocolMethod('wallet-a', 'ethereum', 0, 'swap', 'swap', 'velora', {})
+      ).rejects.toThrow('swap was not run because the active wallet has changed')
+      expect(mockHRPC.callMethod).not.toHaveBeenCalled()
+    })
+
     it('should resolve to null when the method returns null', async () => {
       mockHRPC.callMethod.mockResolvedValue({
         result: JSON.stringify(null),
       })
 
       await expect(
-        AccountService.callProtocolMethod('bitcoin', 0, 'getTransactionBlockHeight', 'lending', 'aave', 'txid')
+        AccountService.callProtocolMethod('wallet-a', 'bitcoin', 0, 'getTransactionBlockHeight', 'lending', 'aave', 'txid')
       ).resolves.toBeNull()
     })
 
@@ -404,7 +468,7 @@ describe('AccountService', () => {
       })
 
       await expect(
-        AccountService.callProtocolMethod('bitcoin', 0, 'getTransactionBlockHeight', 'lending', 'aave', 'txid')
+        AccountService.callProtocolMethod('wallet-a', 'bitcoin', 0, 'getTransactionBlockHeight', 'lending', 'aave', 'txid')
       ).rejects.toThrow('Failed to parse result from getTransactionBlockHeight')
     })
   })

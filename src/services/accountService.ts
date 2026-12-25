@@ -20,6 +20,7 @@
  * like getBalance, getTokenBalance, signMessage, signTransaction, etc.
  */
 
+import { getWalletStore } from '../store/walletStore'
 import { validateAccountIndex, validateNetworkName } from '../utils/validation'
 import { DefaultAccountMethods } from '../types/accountMethods'
 import { handleServiceError } from '../utils/errorHandling'
@@ -29,11 +30,27 @@ import { workletResponseSchema } from '../utils/schemas'
 import { convertBigIntToString } from '../utils/balanceUtils'
 
 /**
+ * Throws if `walletId` is no longer the active wallet.
+ *
+ * The worklet runs a call on whichever wallet it has loaded, so this has to be
+ * the last thing before `hrpc.callMethod`, with no `await` in between.
+ */
+function assertWalletIsActive(walletId: string, methodName: string): void {
+  if (getWalletStore().getState().activeWalletId !== walletId) {
+    throw new Error(`${methodName} was not run because the active wallet has changed`)
+  }
+}
+
+/**
  * Account Service
  *
  * Provides methods for calling account operations through the worklet.
  */
 export class AccountService {
+  /**
+   * Calls an account method on whichever wallet is loaded when the call runs.
+   * Use callAccountMethodForWallet for anything that must not run on another wallet.
+   */
   static async callAccountMethod<M extends keyof DefaultAccountMethods>(
     network: string,
     accountIndex: number,
@@ -46,6 +63,38 @@ export class AccountService {
     accountIndex: number,
     methodName: string,
     ...args: unknown[]
+  ): Promise<unknown> {
+    return this.runAccountMethod(null, network, accountIndex, methodName, args)
+  }
+
+  /**
+   * Calls an account method only if `walletId` is still the active wallet once
+   * the worklet is ready. Throws without calling the worklet otherwise.
+   */
+  static async callAccountMethodForWallet<M extends keyof DefaultAccountMethods>(
+    walletId: string,
+    network: string,
+    accountIndex: number,
+    methodName: M,
+    ...args: DefaultAccountMethods[M]['params']
+  ): Promise<DefaultAccountMethods[M]['result']>
+
+  static async callAccountMethodForWallet(
+    walletId: string,
+    network: string,
+    accountIndex: number,
+    methodName: string,
+    ...args: unknown[]
+  ): Promise<unknown> {
+    return this.runAccountMethod(walletId, network, accountIndex, methodName, args)
+  }
+
+  private static async runAccountMethod(
+    walletId: string | null,
+    network: string,
+    accountIndex: number,
+    methodName: string,
+    args: unknown[],
   ): Promise<unknown> {
     if (typeof methodName !== 'string' || methodName.trim().length === 0) {
       throw new Error('methodName must be a non-empty string')
@@ -62,6 +111,10 @@ export class AccountService {
     }
 
     try {
+      if (walletId !== null) {
+        assertWalletIsActive(walletId, methodName)
+      }
+
       const response = await hrpc.callMethod({
         methodName: String(methodName),
         network,
@@ -108,7 +161,12 @@ export class AccountService {
     }
   }
 
+  /**
+   * Calls a protocol method only if `walletId` is still the active wallet once
+   * the worklet is ready. Throws without calling the worklet otherwise.
+   */
   static async callProtocolMethod(
+    walletId: string,
     network: string,
     accountIndex: number,
     methodName: string,
@@ -133,6 +191,8 @@ export class AccountService {
     const optionsString = safeStringify({ protocolType, protocolName })
 
     try {
+      assertWalletIsActive(walletId, methodName)
+
       const response = await hrpc.callMethod({
         methodName: String(methodName),
         network,
