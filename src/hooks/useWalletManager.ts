@@ -89,6 +89,17 @@ export interface UseWalletManagerResult {
    */
   switchWallet: (walletId: string) => Promise<void>
 
+  /**
+   * Looks up wallets in secure storage and updates `wallets` to match.
+   * On iOS the Keychain survives an app uninstall but the wallet list does not, so after
+   * a reinstall the status is NO_WALLET even though the wallet is still stored. Call this
+   * with the ids your app knows about before showing onboarding.
+   * Wallets already in the list are checked too, and dropped if they are no longer stored.
+   * Rejects and leaves the list unchanged if secure storage can't be read.
+   * @param walletIds - Ids to look for. Callers own identity - stored ids can't be listed.
+   */
+  refreshWalletList: (walletIds: string[]) => Promise<void>
+
   /** Clear the wallet cache. */
   clearCache: () => void
 
@@ -309,7 +320,7 @@ export function useWalletManager(): UseWalletManagerResult {
     [],
   )
 
-  const refreshWalletList = useCallback(
+  const recheckWalletList = useCallback(
     async (knownIdentifiers?: string[]) => {
       try {
         const existingWallets = walletStore.getState().walletList || []
@@ -340,6 +351,45 @@ export function useWalletManager(): UseWalletManagerResult {
       }
     },
     [checkWallet, walletStore],
+  )
+
+  const refreshWalletList = useCallback(
+    (walletIds: string[]): Promise<void> =>
+      withOperationMutex('refreshWalletList', async () => {
+        const { walletList, tempWalletId } = walletStore.getState()
+        const isTemporary = (wallet: WalletInfo) =>
+          wallet.identifier === tempWalletId
+
+        const idsToCheck = Array.from(
+          new Set([
+            ...walletList.filter((w) => !isTemporary(w)).map((w) => w.identifier),
+            ...walletIds,
+          ]),
+        )
+
+        try {
+          // Not checkWallet(): it reports a failed read as "doesn't exist", which would
+          // send a user whose wallet is still stored to onboarding.
+          const checkedWallets = await Promise.all(
+            idsToCheck.map(async (identifier) => ({
+              identifier,
+              exists: await WalletSetupService.hasWallet(identifier),
+            })),
+          )
+
+          walletStore.setState({
+            walletList: [
+              ...checkedWallets.filter((w) => w.exists),
+              // Temporary wallets are never in secure storage
+              ...walletList.filter(isTemporary),
+            ],
+          })
+        } catch (err) {
+          logError('Failed to refresh wallet list:', err)
+          throw err
+        }
+      }),
+    [walletStore],
   )
 
   const restoreWallet = useCallback(
@@ -373,7 +423,7 @@ export function useWalletManager(): UseWalletManagerResult {
           restoreResult = await WalletSetupService.initializeFromMnemonic(mnemonic, walletId)
 
           // Refresh the main wallet list so the UI updates
-          await refreshWalletList([walletId])
+          await recheckWalletList([walletId])
 
           walletStore.setState({ activeWalletId: walletId })
 
@@ -402,7 +452,7 @@ export function useWalletManager(): UseWalletManagerResult {
           memzero(restoreResult?.encryptedEntropy)
         }
       }),
-    [refreshWalletList, walletStore, clearTemporaryWallet],
+    [recheckWalletList, walletStore, clearTemporaryWallet],
   )
 
   const deleteWallet = useCallback(
@@ -819,6 +869,7 @@ export function useWalletManager(): UseWalletManagerResult {
       createTemporaryWallet,
       clearTemporaryWallet,
       restoreWallet,
+      refreshWalletList,
       deleteWallet,
       generateMnemonic,
       getMnemonic,
@@ -838,6 +889,7 @@ export function useWalletManager(): UseWalletManagerResult {
       createTemporaryWallet,
       clearTemporaryWallet,
       restoreWallet,
+      refreshWalletList,
       deleteWallet,
       generateMnemonic,
       getMnemonic,

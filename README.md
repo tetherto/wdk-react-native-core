@@ -214,11 +214,25 @@ Identity is always **caller-owned** - the library never persists, guesses, or au
 **Status meanings (`useWdkApp().state.status`):**
 
 - `INITIALIZING` - not enough information yet to say anything more specific.
-- `NO_WALLET` - confirmed: no wallet exists. Safe to show onboarding.
+- `NO_WALLET` - no wallet is in the wallet list. On iOS, a wallet can still be in the Keychain if the app was reinstalled, so check for it before showing onboarding (see [Reinstalling on iOS](#reinstalling-on-ios)).
 - `LOCKED` - no wallet unlocked. `walletId` is a hint (present when a specific wallet is targeted, absent when one just isn't active yet) - show your own unlock flow either way.
 - `READY` - a wallet is unlocked and ready.
 - `ERROR` - something failed; inspect `state.error`.
 - `REINITIALIZING` - the worklet is being manually reinitialized.
+
+### Reinstalling on iOS
+
+Deleting an iOS app removes the wallet list but not the Keychain, where the wallets themselves are stored. After a reinstall the status is `NO_WALLET`, but `createWallet` and `restoreWallet` reject because the wallet already exists.
+
+When the status is `NO_WALLET`, call `refreshWalletList` with the wallet ids your app uses. If one of them is stored, the status changes to `LOCKED` and you can `unlock` it. If none are, it stays `NO_WALLET` and it's safe to show onboarding.
+
+```typescript
+const { refreshWalletList } = useWalletManager();
+
+await refreshWalletList([userId]);
+```
+
+The library can't list stored ids, so your app needs to know them, for example from the signed-in user or a fixed id. If it rejects, secure storage couldn't be read: retry rather than showing onboarding.
 
 ## Best Practices
 
