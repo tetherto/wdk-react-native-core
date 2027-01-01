@@ -67,11 +67,13 @@ export interface UseAccountReturn<T extends object> {
 
   /**
    * Executes a transfer of any asset, from native coins to smart contract tokens.
+   * Rejects without sending if this account's wallet is no longer the active one.
    */
   send: (params: TransactionParams) => Promise<TransactionResult>
 
   /**
    * Signs a simple UTF-8 string message with the account's private key.
+   * Rejects without signing if this account's wallet is no longer the active one.
    */
   sign: (message: string) => Promise<UseAccountResponse & { signature: string }>
 
@@ -168,7 +170,8 @@ export function useAccount<T extends object>(
       const { to, asset, amount } = params
 
       if (asset.isNative()) {
-        const txResult = await AccountService.callAccountMethod<'sendTransaction'>(
+        const txResult = await AccountService.callAccountMethodForWallet<'sendTransaction'>(
+          account.walletId,
           account.network,
           account.accountIndex,
           'sendTransaction',
@@ -194,7 +197,8 @@ export function useAccount<T extends object>(
           }
         }
 
-        const txResult = await AccountService.callAccountMethod<'transfer'>(
+        const txResult = await AccountService.callAccountMethodForWallet<'transfer'>(
+          account.walletId,
           account.network,
           account.accountIndex,
           'transfer',
@@ -226,7 +230,8 @@ export function useAccount<T extends object>(
         }
       }
 
-      const signature = await AccountService.callAccountMethod<'sign'>(
+      const signature = await AccountService.callAccountMethodForWallet<'sign'>(
+        account.walletId,
         account.network,
         account.accountIndex,
         'sign',
@@ -253,7 +258,8 @@ export function useAccount<T extends object>(
         }
       }
 
-      const isValid = await AccountService.callAccountMethod<'verify'>(
+      const isValid = await AccountService.callAccountMethodForWallet<'verify'>(
+        account.walletId,
         account.network,
         account.accountIndex,
         'verify',
@@ -285,7 +291,8 @@ export function useAccount<T extends object>(
 
       if (params.asset.isNative()) {
         const feeResponse =
-          await AccountService.callAccountMethod<'quoteSendTransaction'>(
+          await AccountService.callAccountMethodForWallet<'quoteSendTransaction'>(
+            account.walletId,
             account.network,
             account.accountIndex,
             'quoteSendTransaction',
@@ -308,7 +315,8 @@ export function useAccount<T extends object>(
         }
       }
 
-      const feeResponse = await AccountService.callAccountMethod<'quoteTransfer'>(
+      const feeResponse = await AccountService.callAccountMethodForWallet<'quoteTransfer'>(
+        account.walletId,
         account.network,
         account.accountIndex,
         'quoteTransfer',
@@ -342,7 +350,8 @@ export function useAccount<T extends object>(
           }
 
           if (typeof prop === 'string') {
-            return await AccountService.callAccountMethod(
+            return await AccountService.callAccountMethodForWallet(
+              account.walletId,
               account.network,
               account.accountIndex,
               prop,
